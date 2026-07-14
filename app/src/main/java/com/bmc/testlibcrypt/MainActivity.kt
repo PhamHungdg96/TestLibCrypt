@@ -5,18 +5,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
 import com.bmc.libcrypt.BmcProtocolContext
 import com.bmc.libcrypt.NativeLib
-import com.bmc.testlibcrypt.ui.theme.TestLibCryptTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,28 +21,32 @@ class MainActivity : ComponentActivity() {
     fun onGenerateClick(view: View){
         val textResult = findViewById<TextView>(R.id.textResult)
         //
-        val alice = BmcProtocolContext();
-        val bob = BmcProtocolContext();
+        val aliceCtx = BmcProtocolContext();
+        val bobCtx = BmcProtocolContext();
 
-        //init long term key and publist public key to server
-        alice.initLongTermKey();
-        bob.initLongTermKey();
-        //in
+        //init long term key and publish public key to server
+        aliceCtx.initLongTermKey();
+        bobCtx.initLongTermKey();
+
+        // Create sessions
+        val alice = aliceCtx.createSession("alice");
+        val bob = bobCtx.createSession("bob");
+
         // Alice keys
-        printHexToTextView("alice ed25519 public key", alice.ed25519PublicKey, textResult)
-        printHexToTextView("alice ed25519 private key", alice.ed25519PrivateKey, textResult)
-        printHexToTextView("alice x25519 public key", alice.x25519PublicKey, textResult)
-        printHexToTextView("alice x25519 private key", alice.x25519PrivateKey, textResult)
+        printHexToTextView("alice ed25519 public key", aliceCtx.ed25519PublicKey, textResult)
+        printHexToTextView("alice ed25519 private key", aliceCtx.ed25519PrivateKey, textResult)
+        printHexToTextView("alice x25519 public key", aliceCtx.x25519PublicKey, textResult)
+        printHexToTextView("alice x25519 private key", aliceCtx.x25519PrivateKey, textResult)
 
         // Bob keys
-        printHexToTextView("bob ed25519 public key", bob.ed25519PublicKey, textResult)
-        printHexToTextView("bob ed25519 private key", bob.ed25519PrivateKey, textResult)
-        printHexToTextView("bob x25519 public key", bob.x25519PublicKey, textResult)
-        printHexToTextView("bob x25519 private key", bob.x25519PrivateKey, textResult)
+        printHexToTextView("bob ed25519 public key", bobCtx.ed25519PublicKey, textResult)
+        printHexToTextView("bob ed25519 private key", bobCtx.ed25519PrivateKey, textResult)
+        printHexToTextView("bob x25519 public key", bobCtx.x25519PublicKey, textResult)
+        printHexToTextView("bob x25519 private key", bobCtx.x25519PrivateKey, textResult)
 
         //set peer key from server
-        alice.setPeerKey(bob.ed25519PublicKey, bob.x25519PublicKey);
-        bob.setPeerKey(alice.ed25519PublicKey, alice.x25519PublicKey);
+        alice.setPeerKey(bobCtx.ed25519PublicKey, bobCtx.x25519PublicKey);
+        bob.setPeerKey(aliceCtx.ed25519PublicKey, aliceCtx.x25519PublicKey);
 
         if(alice.generateEphemeralKey() != 0){
             printToTextView("ERROR","Alice generate ephemeral key failed", textResult);

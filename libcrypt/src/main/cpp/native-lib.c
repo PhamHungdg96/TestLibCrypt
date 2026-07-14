@@ -274,7 +274,7 @@ Java_com_bmc_libcrypt_NativeLib_BmcProtocolEncrypt(
     jbyteArray result = (*env)->NewByteArray(env, (jsize)ciphertext_len);
     (*env)->SetByteArrayRegion(env, result, 0, (jsize)ciphertext_len, (jbyte*)ciphertext);
 
-    bmc_crypt_free(ciphertext); // release memory
+    bmc_free(ciphertext); // release memory
 
     return result;
 }
@@ -315,7 +315,7 @@ Java_com_bmc_libcrypt_NativeLib_BmcProtocolDecrypt(
     jbyteArray result = (*env)->NewByteArray(env, (jsize)plaintext_len);
     (*env)->SetByteArrayRegion(env, result, 0, (jsize)plaintext_len, (jbyte*)plaintext);
 
-    bmc_crypt_free(plaintext); // release memory
+    bmc_free(plaintext); // release memory
 
     return result;
 }
@@ -365,7 +365,7 @@ Java_com_bmc_libcrypt_NativeLib_BmcProtocolEncryptAead(
     jbyteArray result = (*env)->NewByteArray(env, (jsize)ciphertext_len);
     (*env)->SetByteArrayRegion(env, result, 0, (jsize)ciphertext_len, (jbyte*)ciphertext);
 
-    bmc_crypt_free(ciphertext); // release memory
+    bmc_free(ciphertext); // release memory
 
     return result;
 }
@@ -415,7 +415,7 @@ Java_com_bmc_libcrypt_NativeLib_BmcProtocolDecryptAead(
     jbyteArray result = (*env)->NewByteArray(env, (jsize)plaintext_len);
     (*env)->SetByteArrayRegion(env, result, 0, (jsize)plaintext_len, (jbyte*)plaintext);
 
-    bmc_crypt_free(plaintext); // release memory
+    bmc_free(plaintext); // release memory
 
     return result;
 }

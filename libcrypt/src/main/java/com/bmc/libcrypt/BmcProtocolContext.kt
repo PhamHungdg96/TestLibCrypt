@@ -1,114 +1,177 @@
 package com.bmc.libcrypt
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Thread-safe manager for long-term keys and multiple [BmcProtocolSession] instances.
+ *
+ * Uses [ConcurrentHashMap] + [AtomicBoolean] internally — safe for concurrent access
+ * from multiple threads without external synchronization.
+ *
+ * Usage:
+ * ```
+ * val ctx = BmcProtocolContext()
+ * ctx.initLongTermKey()
+ * val session = ctx.createSession("thread-1")
+ * session.setPeerKey(...)
+ * // ...
+ * ctx.close()
+ * ```
+ */
 class BmcProtocolContext {
+    // Long-term keys
     val ed25519PrivateKey = ByteArray(NativeLib.BMC_PROTOCOL_SKLEN)
     val ed25519PublicKey = ByteArray(NativeLib.BMC_PROTOCOL_PKLEN)
     val x25519PrivateKey = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
     val x25519PublicKey = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
 
-    // peer long term key
-    val ed25519PublicKeyPeer = ByteArray(NativeLib.BMC_PROTOCOL_PKLEN)
-    val x25519PublicKeyPeer = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
+    private val _isClosed = AtomicBoolean(false)
+    val isClosed: Boolean get() = _isClosed.get()
 
-    // ephemeral key
-    val x25519PrivateKeyEphemeral = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
-    val x25519PublicKeyEphemeral = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
+    // Thread-safe session store
+    private val _sessions = ConcurrentHashMap<String, BmcProtocolSession>()
 
-    // secret shared
-    val secretShared = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
+    // Protects long-term key init (one-shot operation on shared byte arrays)
+    private val _initLock = Any()
 
-    // session / message context
-    val messageCtx = BmcProtocolMessageCtx()
+    private fun clearBytes(bytes: ByteArray) {
+        bytes.fill(0)
+    }
 
+    private fun checkNotClosed() {
+        if (_isClosed.get()) throw IllegalStateException("BmcProtocolContext is closed")
+    }
+
+    /**
+     * Generate long-term Ed25519 keypair and convert to X25519.
+     * Must be called once before creating sessions.
+     * Thread-safe: only one thread can successfully initialize.
+     */
     fun initLongTermKey(): Int {
-        var ret = NativeLib.BmcProtocolGenerateEd25519Keypair(ed25519PrivateKey, ed25519PublicKey)
-        if (ret != 0) return -1
+        checkNotClosed()
 
-        ret = NativeLib.BmcProtocolConvertEd25519ToX25519(x25519PrivateKey, x25519PublicKey, ed25519PrivateKey, ed25519PublicKey)
-        if (ret != 0) return -1
-        return 0
-    }
+        synchronized(_initLock) {
+            // Validate keys are not already initialized
+            val isInitialized = ed25519PublicKey.any { it != 0.toByte() } || ed25519PrivateKey.any { it != 0.toByte() }
+            if (isInitialized) {
+                throw IllegalStateException("Long-term keys are already initialized. Create a new context to reinitialize.")
+            }
 
-    // set peer key
-    fun setPeerKey(edKeyPeer: ByteArray, xKeyPeer: ByteArray): Int {
-        require(edKeyPeer.size == NativeLib.BMC_PROTOCOL_PKLEN)
-        require(xKeyPeer.size == NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
+            var ret = NativeLib.BmcProtocolGenerateEd25519Keypair(ed25519PrivateKey, ed25519PublicKey)
+            if (ret != 0) {
+                clearBytes(ed25519PublicKey)
+                clearBytes(ed25519PrivateKey)
+                return -1
+            }
 
-        edKeyPeer.copyInto(ed25519PublicKeyPeer)
-        xKeyPeer.copyInto(x25519PublicKeyPeer)
-        return 0
-    }
-    // generate ephemeral key
-    fun generateEphemeralKey(): Int {
-        return NativeLib.BmcProtocolGenerateX25519Keypair(x25519PrivateKeyEphemeral, x25519PublicKeyEphemeral)
-    }
-
-    // sign ephemeral public key
-    fun signEphemeralPublicKey(): ByteArray {
-        val signature = ByteArray(NativeLib.BMC_PROTOCOL_SIGLEN)
-        val ret = NativeLib.BmcProtocolSign(signature, x25519PublicKeyEphemeral, ed25519PrivateKey)
-        return if (ret != 0) ByteArray(0) else signature
-    }
-
-    // verify ephemeral public key
-    fun verifyEphemeralPublicKey(signature: ByteArray, xPubPeer: ByteArray): Int {
-        require(signature.size == NativeLib.BMC_PROTOCOL_SIGLEN)
-        require(xPubPeer.size == NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
-
-        val ret = NativeLib.BmcProtocolVerify(signature, xPubPeer, ed25519PublicKeyPeer)
-        return if (ret != 0) -1 else 0
-    }
-
-    // calculate secret shared
-    fun calculateSelfSecretShared(): Int {
-        val ret = NativeLib.BmcProtocolCalculateSecret(secretShared, x25519PrivateKeyEphemeral, x25519PublicKeyPeer)
-        return if (ret != 0) -1 else 0
-    }
-
-    fun calculatePeerSecretShared(xPubPeer: ByteArray): Int {
-        require(xPubPeer.size == NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
-        val ret = NativeLib.BmcProtocolCalculateSecret(secretShared, x25519PrivateKey, xPubPeer)
-        return if (ret != 0) -1 else 0
-    }
-
-    // derive session keys
-    fun deriveSessionSelfKey(): Int {
-        val rootKey = ByteArray(NativeLib.BMC_PROTOCOL_KEY_LEN)
-        val sendChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
-        val recvChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
-        val ret = NativeLib.BmcProtocolDeriveSessionKeys(secretShared, x25519PublicKeyEphemeral, x25519PublicKey, rootKey, sendChainKey, recvChainKey)
-        if (ret == 0) rootKey.copyInto(messageCtx.chainKey)
-        return if (ret != 0) -1 else 0
-    }
-
-    fun deriveSessionPeerKey(xPubPeer: ByteArray): Int {
-        require(xPubPeer.size == NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
-        val rootKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
-        val sendChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
-        val recvChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
-        val ret = NativeLib.BmcProtocolDeriveSessionKeys(secretShared, xPubPeer, x25519PublicKeyPeer, rootKey, sendChainKey, recvChainKey)
-        if (ret == 0) rootKey.copyInto(messageCtx.chainKey)
-        return if (ret != 0) -1 else 0
-    }
-
-    fun deriveMessageKey(salt: ByteArray): Int {
-        val messageKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
-        val iv = ByteArray(NativeLib.BMC_PROTOCOL_NONCE_LEN)
-        val ret = NativeLib.BmcProtocolDeriveMessageKeysEX(messageCtx.chainKey,salt, messageKey, null, null, iv)
-        if (ret == 0) {
-            messageKey.copyInto(messageCtx.messageKey)
-            iv.copyInto(messageCtx.nonce)
+            ret = NativeLib.BmcProtocolConvertEd25519ToX25519(
+                x25519PrivateKey, x25519PublicKey,
+                ed25519PrivateKey, ed25519PublicKey
+            )
+            if (ret != 0) {
+                clearBytes(ed25519PublicKey)
+                clearBytes(ed25519PrivateKey)
+                clearBytes(x25519PublicKey)
+                clearBytes(x25519PrivateKey)
+                return -1
+            }
+            return 0
         }
-        return if (ret != 0) -1 else 0
     }
 
-    fun encryptMessage(message: ByteArray, aad: ByteArray): ByteArray? {
-        require(message.isNotEmpty())
-        return NativeLib.BmcProtocolEncryptAead(message, aad, messageCtx.messageKey, messageCtx.nonce)
+    // ==================== SESSION MANAGEMENT ====================
+
+    /**
+     * Create a new session with the given [sessionId].
+     * Thread-safe: uses [ConcurrentHashMap.putIfAbsent] for atomic check-and-insert.
+     *
+     * @throws IllegalArgumentException if sessionId is empty
+     * @throws IllegalStateException if a session with the same ID already exists
+     * @throws IllegalStateException if long-term keys have not been initialized
+     */
+    fun createSession(sessionId: String): BmcProtocolSession {
+        checkNotClosed()
+        require(sessionId.isNotEmpty()) { "sessionId cannot be empty" }
+
+        val isKeysInitialized = ed25519PublicKey.any { it != 0.toByte() } || x25519PublicKey.any { it != 0.toByte() }
+        require(isKeysInitialized) { "Long-term keys not initialized. Call initLongTermKey() first." }
+
+        val session = BmcProtocolSession(
+            sessionId = sessionId,
+            ed25519PrivateKey = ed25519PrivateKey,
+            ed25519PublicKey = ed25519PublicKey,
+            x25519PrivateKey = x25519PrivateKey,
+            x25519PublicKey = x25519PublicKey,
+        )
+        val existing = _sessions.putIfAbsent(sessionId, session)
+        require(existing == null) { "Session '$sessionId' already exists" }
+        return session
     }
 
-    fun decryptMessage(ciphertext: ByteArray, aad: ByteArray): ByteArray? {
-        require(ciphertext.isNotEmpty())
-        return NativeLib.BmcProtocolDecryptAead(ciphertext, aad, messageCtx.messageKey, messageCtx.nonce)
+    /**
+     * Get a session by ID, or null if not found.
+     */
+    fun getSession(sessionId: String): BmcProtocolSession? {
+        return _sessions[sessionId]
+    }
+
+    /**
+     * Get a session by ID, throwing if not found.
+     * @throws NoSuchElementException if the session is not found
+     */
+    fun getSessionOrThrow(sessionId: String): BmcProtocolSession {
+        return _sessions[sessionId]
+            ?: throw NoSuchElementException("Session '$sessionId' not found")
+    }
+
+    /**
+     * Close and remove a session by ID.
+     * @throws NoSuchElementException if the session is not found
+     */
+    fun closeSession(sessionId: String) {
+        require(sessionId.isNotEmpty()) { "sessionId cannot be empty" }
+        val session = _sessions.remove(sessionId)
+            ?: throw NoSuchElementException("Session '$sessionId' not found")
+        session.close()
+    }
+
+    /**
+     * Get all active sessions (snapshot at call time).
+     */
+    fun getAllSessions(): List<BmcProtocolSession> {
+        return _sessions.values.toList()
+    }
+
+    /**
+     * Get the number of active sessions.
+     */
+    fun getSessionCount(): Int {
+        return _sessions.size
+    }
+
+    /**
+     * Close all sessions. Idempotent if no sessions remain.
+     */
+    fun closeAllSessions() {
+        val iter = _sessions.values.iterator()
+        while (iter.hasNext()) {
+            iter.next().close()
+            iter.remove()
+        }
+    }
+
+    /**
+     * Close all sessions and clear long-term keys.
+     * Thread-safe: uses [AtomicBoolean.compareAndSet] so only the first
+     * caller performs cleanup. After calling this, the context should not be used.
+     */
+    fun close() {
+        if (!_isClosed.compareAndSet(false, true)) return
+        closeAllSessions()
+        clearBytes(ed25519PrivateKey)
+        clearBytes(ed25519PublicKey)
+        clearBytes(x25519PrivateKey)
+        clearBytes(x25519PublicKey)
     }
 }
