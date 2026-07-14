@@ -24,9 +24,18 @@ class MainActivity : ComponentActivity() {
         val aliceCtx = BmcProtocolContext();
         val bobCtx = BmcProtocolContext();
 
-        //init long term key and publish public key to server
-        aliceCtx.initLongTermKey();
-        bobCtx.initLongTermKey();
+        // Generate Ed25519 keys externally then import via setEd25519Key
+        val aliceEdSk = ByteArray(NativeLib.BMC_PROTOCOL_SKLEN)
+        val aliceEdPk = ByteArray(NativeLib.BMC_PROTOCOL_PKLEN)
+        NativeLib.BmcProtocolGenerateEd25519Keypair(aliceEdSk, aliceEdPk)
+        aliceCtx.setEd25519Key(aliceEdSk, aliceEdPk)
+        aliceEdSk.fill(0) // clear temp
+
+        val bobEdSk = ByteArray(NativeLib.BMC_PROTOCOL_SKLEN)
+        val bobEdPk = ByteArray(NativeLib.BMC_PROTOCOL_PKLEN)
+        NativeLib.BmcProtocolGenerateEd25519Keypair(bobEdSk, bobEdPk)
+        bobCtx.setEd25519Key(bobEdSk, bobEdPk)
+        bobEdSk.fill(0) // clear temp
 
         // Create sessions
         val alice = aliceCtx.createSession("alice");

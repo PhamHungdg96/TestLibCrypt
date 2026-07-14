@@ -43,8 +43,17 @@ class BmcProtocolContext {
         if (_isClosed.get()) throw IllegalStateException("BmcProtocolContext is closed")
     }
 
+    private fun checkKeyNotInitialized() {
+        val isInitialized = ed25519PublicKey.any { it != 0.toByte() } || ed25519PrivateKey.any { it != 0.toByte() }
+        if (isInitialized) {
+            throw IllegalStateException("Long-term keys are already initialized. Create a new context to reinitialize.")
+        }
+    }
+
+    // ==================== KEY INITIALIZATION ====================
+
     /**
-     * Generate long-term Ed25519 keypair and convert to X25519.
+     * Generate a new random long-term Ed25519 keypair and derive the X25519 keypair.
      * Must be called once before creating sessions.
      * Thread-safe: only one thread can successfully initialize.
      */
@@ -52,11 +61,7 @@ class BmcProtocolContext {
         checkNotClosed()
 
         synchronized(_initLock) {
-            // Validate keys are not already initialized
-            val isInitialized = ed25519PublicKey.any { it != 0.toByte() } || ed25519PrivateKey.any { it != 0.toByte() }
-            if (isInitialized) {
-                throw IllegalStateException("Long-term keys are already initialized. Create a new context to reinitialize.")
-            }
+            checkKeyNotInitialized()
 
             var ret = NativeLib.BmcProtocolGenerateEd25519Keypair(ed25519PrivateKey, ed25519PublicKey)
             if (ret != 0) {
@@ -76,6 +81,77 @@ class BmcProtocolContext {
                 clearBytes(x25519PrivateKey)
                 return -1
             }
+            return 0
+        }
+    }
+
+    /**
+     * Import an existing Ed25519 keypair and derive the X25519 keypair from it.
+     *
+     * @param edSk Ed25519 secret key (size [NativeLib.BMC_PROTOCOL_SKLEN] = 64)
+     * @param edPk Ed25519 public key (size [NativeLib.BMC_PROTOCOL_PKLEN] = 32)
+     */
+    fun setEd25519Key(edSk: ByteArray, edPk: ByteArray): Int {
+        checkNotClosed()
+        require(edSk.size == NativeLib.BMC_PROTOCOL_SKLEN) {
+            "edSk must be ${NativeLib.BMC_PROTOCOL_SKLEN} bytes, got ${edSk.size}"
+        }
+        require(edPk.size == NativeLib.BMC_PROTOCOL_PKLEN) {
+            "edPk must be ${NativeLib.BMC_PROTOCOL_PKLEN} bytes, got ${edPk.size}"
+        }
+
+        synchronized(_initLock) {
+            checkKeyNotInitialized()
+
+            edSk.copyInto(ed25519PrivateKey)
+            edPk.copyInto(ed25519PublicKey)
+
+            val ret = NativeLib.BmcProtocolConvertEd25519ToX25519(
+                x25519PrivateKey, x25519PublicKey,
+                ed25519PrivateKey, ed25519PublicKey
+            )
+            if (ret != 0) {
+                clearBytes(ed25519PrivateKey)
+                clearBytes(ed25519PublicKey)
+                clearBytes(x25519PrivateKey)
+                clearBytes(x25519PublicKey)
+                return -1
+            }
+            return 0
+        }
+    }
+
+    /**
+     * Import all four long-term keys directly.
+     * Use this when you already have both Ed25519 and X25519 keypairs.
+     *
+     * @param edSk  Ed25519 secret key (size [NativeLib.BMC_PROTOCOL_SKLEN] = 64)
+     * @param edPk  Ed25519 public key (size [NativeLib.BMC_PROTOCOL_PKLEN] = 32)
+     * @param xSk   X25519 secret key (size [NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN] = 32)
+     * @param xPk   X25519 public key (size [NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN] = 32)
+     */
+    fun setKeys(edSk: ByteArray, edPk: ByteArray, xSk: ByteArray, xPk: ByteArray): Int {
+        checkNotClosed()
+        require(edSk.size == NativeLib.BMC_PROTOCOL_SKLEN) {
+            "edSk must be ${NativeLib.BMC_PROTOCOL_SKLEN} bytes, got ${edSk.size}"
+        }
+        require(edPk.size == NativeLib.BMC_PROTOCOL_PKLEN) {
+            "edPk must be ${NativeLib.BMC_PROTOCOL_PKLEN} bytes, got ${edPk.size}"
+        }
+        require(xSk.size == NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN) {
+            "xSk must be ${NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN} bytes, got ${xSk.size}"
+        }
+        require(xPk.size == NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN) {
+            "xPk must be ${NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN} bytes, got ${xPk.size}"
+        }
+
+        synchronized(_initLock) {
+            checkKeyNotInitialized()
+
+            edSk.copyInto(ed25519PrivateKey)
+            edPk.copyInto(ed25519PublicKey)
+            xSk.copyInto(x25519PrivateKey)
+            xPk.copyInto(x25519PublicKey)
             return 0
         }
     }
