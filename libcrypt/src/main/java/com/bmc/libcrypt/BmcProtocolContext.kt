@@ -19,12 +19,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ctx.close()
  * ```
  */
-class BmcProtocolContext {
+class BmcProtocolContext(val isMLKemSupported: Boolean = false) {
     // Long-term keys
     val ed25519PrivateKey = ByteArray(NativeLib.BMC_PROTOCOL_SKLEN)
     val ed25519PublicKey = ByteArray(NativeLib.BMC_PROTOCOL_PKLEN)
     val x25519PrivateKey = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
     val x25519PublicKey = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
+
+    // Long-term ML-KEM (post-quantum) keys; initialized by [initLongTermKemKey] when supported.
+    // Null until initialized, so the relationship between the null state and key material is
+    // maintained across initialization and close.
+    var mlKemPrivateKey: ByteArray? = null
+        private set
+    var mlKemPublicKey: ByteArray? = null
+        private set
 
     private val _isClosed = AtomicBoolean(false)
     val isClosed: Boolean get() = _isClosed.get()
@@ -156,6 +164,71 @@ class BmcProtocolContext {
         }
     }
 
+    /**
+     * Import an existing ML-KEM long-term keypair.
+     *
+     * Only valid when this context was created with `isMLKemSupported = true`.
+     * Must be called before [createSession] if post-quantum key agreement is desired.
+     *
+     * @param sk ML-KEM secret key (size [NativeLib.BMC_PROTOCOL_MLKEM768_SECRET_KEY_LEN] = 2400)
+     * @param pk ML-KEM public key (size [NativeLib.BMC_PROTOCOL_MLKEM768_PUBLIC_KEY_LEN] = 1184)
+     * @throws IllegalStateException if ML-KEM is unsupported or the keys are already initialized
+     */
+    fun setKemKeys(sk: ByteArray, pk: ByteArray): Int {
+        checkNotClosed()
+        check(isMLKemSupported) { "ML-KEM is not supported for this context" }
+        require(sk.size == NativeLib.BMC_PROTOCOL_MLKEM768_SECRET_KEY_LEN) {
+            "sk must be ${NativeLib.BMC_PROTOCOL_MLKEM768_SECRET_KEY_LEN} bytes, got ${sk.size}"
+        }
+        require(pk.size == NativeLib.BMC_PROTOCOL_MLKEM768_PUBLIC_KEY_LEN) {
+            "pk must be ${NativeLib.BMC_PROTOCOL_MLKEM768_PUBLIC_KEY_LEN} bytes, got ${pk.size}"
+        }
+
+        synchronized(_initLock) {
+            check(mlKemPrivateKey == null && mlKemPublicKey == null) {
+                "ML-KEM long-term keys are already initialized. Create a new context to reinitialize."
+            }
+
+            mlKemPrivateKey = sk.copyOf()
+            mlKemPublicKey = pk.copyOf()
+            return 0
+        }
+    }
+
+    /**
+     * Generate a new random long-term ML-KEM keypair.
+     *
+     * Only valid when this context was created with `isMLKemSupported = true`.
+     * Must be called before [createSession] if post-quantum key agreement is desired.
+     *
+     * @throws IllegalStateException if ML-KEM is unsupported or the keys are already initialized
+     */
+    fun initLongTermKemKey(): Int {
+        checkNotClosed()
+        check(isMLKemSupported) { "ML-KEM is not supported for this context" }
+
+        synchronized(_initLock) {
+            check(mlKemPrivateKey == null && mlKemPublicKey == null) {
+                "ML-KEM long-term keys are already initialized. Create a new context to reinitialize."
+            }
+
+            val privateKey = ByteArray(NativeLib.BMC_PROTOCOL_MLKEM768_SECRET_KEY_LEN)
+            val publicKey = ByteArray(NativeLib.BMC_PROTOCOL_MLKEM768_PUBLIC_KEY_LEN)
+            val ret = NativeLib.BmcProtocolKemKeypair(publicKey, privateKey)
+            if (ret != 0) {
+                clearBytes(privateKey)
+                clearBytes(publicKey)
+                throw IllegalStateException("Failed to generate ML-KEM keypair: error code $ret")
+            }
+
+            mlKemPrivateKey = privateKey
+            mlKemPublicKey = publicKey
+            return 0
+        }
+    }
+
+    
+
     // ==================== SESSION MANAGEMENT ====================
 
     /**
@@ -179,6 +252,9 @@ class BmcProtocolContext {
             ed25519PublicKey = ed25519PublicKey,
             x25519PrivateKey = x25519PrivateKey,
             x25519PublicKey = x25519PublicKey,
+            mlKemPrivateKey = mlKemPrivateKey,
+            mlKemPublicKey = mlKemPublicKey,
+            isMLKemSupported = isMLKemSupported,
         )
         val existing = _sessions.putIfAbsent(sessionId, session)
         require(existing == null) { "Session '$sessionId' already exists" }
@@ -249,5 +325,9 @@ class BmcProtocolContext {
         clearBytes(ed25519PublicKey)
         clearBytes(x25519PrivateKey)
         clearBytes(x25519PublicKey)
+        mlKemPrivateKey?.let { clearBytes(it) }
+        mlKemPublicKey?.let { clearBytes(it) }
+        mlKemPrivateKey = null
+        mlKemPublicKey = null
     }
 }

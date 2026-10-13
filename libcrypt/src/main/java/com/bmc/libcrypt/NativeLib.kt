@@ -12,6 +12,12 @@ object NativeLib {
     const val BMC_PROTOCOL_CHAIN_KEY_LEN = 32
     const val BMC_PROTOCOL_MESSAGE_KEY_LEN = 32
 
+    // ML-KEM-768 (FIPS 203)
+    const val BMC_PROTOCOL_MLKEM768_PUBLIC_KEY_LEN = 1184
+    const val BMC_PROTOCOL_MLKEM768_SECRET_KEY_LEN = 2400
+    const val BMC_PROTOCOL_MLKEM768_CIPHERTEXT_LEN = 1088
+    const val BMC_PROTOCOL_MLKEM768_SHARED_SECRET_LEN = 32
+
     const val AES_MODE_ECB = 0;
     const val AES_MODE_CBC = 1;
     const val AES_MODE_CTR = 2;
@@ -28,9 +34,13 @@ object NativeLib {
     external fun BmcProtocolConvertEd25519ToX25519(curve25519_sk: ByteArray, curve25519_pk: ByteArray, ed25519_sk: ByteArray, ed25519_pk: ByteArray): Int
     external fun BmcProtocolGenerateX25519Keypair(sk: ByteArray, pk: ByteArray): Int
     external fun BmcProtocolCalculateSecret(secret_shared: ByteArray, sk: ByteArray, pk: ByteArray): Int
+    external fun BmcProtocolKemKeypair(pk: ByteArray, sk: ByteArray): Int
+    external fun BmcProtocolKemEnc(ct: ByteArray, ss: ByteArray, pk: ByteArray): Int
+    external fun BmcProtocolKemDec(ss: ByteArray, ct: ByteArray, sk: ByteArray): Int
     external fun BmcProtocolSign(sign: ByteArray, m: ByteArray, sk: ByteArray):Int
     external fun BmcProtocolVerify(sign: ByteArray, m: ByteArray, pk: ByteArray):Int
     external fun BmcProtocolDeriveSessionKeys(shared_secret: ByteArray, ephemeral_pk: ByteArray, x_pk_peer: ByteArray, root_key: ByteArray, send_chain_key: ByteArray, recv_chain_key: ByteArray):Int
+    external fun BmcProtocolDeriveSessionKeysEx(shared_secret: ByteArray, size_shared_secret: Int, ephemeral_pk: ByteArray, x_pk_peer: ByteArray, root_key: ByteArray, send_chain_key: ByteArray, recv_chain_key: ByteArray):Int
     
     external fun BmcProtocolDeriveMessageKeys(chain_key: ByteArray, message_key: ByteArray, next_chain_key: ByteArray, mac_key: ByteArray, iv: ByteArray):Int
 

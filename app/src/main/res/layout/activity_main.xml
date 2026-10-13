@@ -32,4 +32,10 @@
         android:layout_height="wrap_content"
         android:text="Tạo Keypair"/>
 
+    <Button
+        android:id="@+id/btnGenerateKem"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Tạo Keypair ML-KEM"/>
+
 </LinearLayout>

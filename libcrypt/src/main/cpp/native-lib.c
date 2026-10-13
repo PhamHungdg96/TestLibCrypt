@@ -31,6 +31,24 @@ Java_com_bmc_libcrypt_NativeLib_BmcProtocolDeriveSessionKeys(JNIEnv* env, jclass
 }
 
 JNIEXPORT jint JNICALL
+Java_com_bmc_libcrypt_NativeLib_BmcProtocolDeriveSessionKeysEx(JNIEnv* env, jclass clazz, jbyteArray shared_secret, jint size_shared_secret, jbyteArray ephemeral_pk, jbyteArray x_pk_peer, jbyteArray root_key, jbyteArray send_chain_key, jbyteArray recv_chain_key) {
+    jbyte *shared_secret_ptr = (*env)->GetByteArrayElements(env, shared_secret, NULL);
+    jbyte *ephemeral_pk_ptr = (*env)->GetByteArrayElements(env, ephemeral_pk, NULL);
+    jbyte *x_pk_peer_ptr = (*env)->GetByteArrayElements(env, x_pk_peer, NULL);
+    jbyte *root_key_ptr = (*env)->GetByteArrayElements(env, root_key, NULL);
+    jbyte *send_chain_key_ptr = (*env)->GetByteArrayElements(env, send_chain_key, NULL);
+    jbyte *recv_chain_key_ptr = (*env)->GetByteArrayElements(env, recv_chain_key, NULL);
+    int ret = (jint) bmc_protocol_derive_session_keys_ex(shared_secret_ptr, (int)size_shared_secret, ephemeral_pk_ptr, x_pk_peer_ptr, root_key_ptr, send_chain_key_ptr, recv_chain_key_ptr);
+    (*env)->ReleaseByteArrayElements(env, shared_secret, shared_secret_ptr, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, ephemeral_pk, ephemeral_pk_ptr, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, x_pk_peer, x_pk_peer_ptr, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, root_key, root_key_ptr, 0);
+    (*env)->ReleaseByteArrayElements(env, send_chain_key, send_chain_key_ptr, 0);
+    (*env)->ReleaseByteArrayElements(env, recv_chain_key, recv_chain_key_ptr, 0);
+    return ret;
+}
+
+JNIEXPORT jint JNICALL
 Java_com_bmc_libcrypt_NativeLib_BmcProtocolDeriveMessageKeysEX(JNIEnv* env, jclass clazz, jbyteArray chain_key, jbyteArray salt, jbyteArray message_key, jbyteArray next_chain_key, jbyteArray mac_key, jbyteArray iv) {
     jbyte *chain_key_ptr = (*env)->GetByteArrayElements(env, chain_key, NULL);
     jbyte *salt_ptr = (*env)->GetByteArrayElements(env, salt, NULL);
@@ -139,6 +157,40 @@ Java_com_bmc_libcrypt_NativeLib_BmcProtocolCalculateSecret(JNIEnv* env, jclass c
     (*env)->ReleaseByteArrayElements(env, secret_shared, secret_shared_ptr, 0);
     (*env)->ReleaseByteArrayElements(env, curve25519_sk, curve25519_sk_ptr, JNI_ABORT);
     (*env)->ReleaseByteArrayElements(env, curve25519_pk, curve25519_pk_ptr, JNI_ABORT);
+    return ret;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_bmc_libcrypt_NativeLib_BmcProtocolKemKeypair(JNIEnv* env, jclass clazz, jbyteArray pk, jbyteArray sk) {
+    jbyte *pk_ptr = (*env)->GetByteArrayElements(env, pk, NULL);
+    jbyte *sk_ptr = (*env)->GetByteArrayElements(env, sk, NULL);
+    int ret = bmc_protocol_kem_keypair((uint8_t *)pk_ptr, (uint8_t *)sk_ptr);
+    (*env)->ReleaseByteArrayElements(env, pk, pk_ptr, 0);
+    (*env)->ReleaseByteArrayElements(env, sk, sk_ptr, 0);
+    return ret;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_bmc_libcrypt_NativeLib_BmcProtocolKemEnc(JNIEnv* env, jclass clazz, jbyteArray ct, jbyteArray ss, jbyteArray pk) {
+    jbyte *ct_ptr = (*env)->GetByteArrayElements(env, ct, NULL);
+    jbyte *ss_ptr = (*env)->GetByteArrayElements(env, ss, NULL);
+    jbyte *pk_ptr = (*env)->GetByteArrayElements(env, pk, NULL);
+    int ret = bmc_protocol_kem_enc((uint8_t *)ct_ptr, (uint8_t *)ss_ptr, (const uint8_t *)pk_ptr);
+    (*env)->ReleaseByteArrayElements(env, ct, ct_ptr, 0);
+    (*env)->ReleaseByteArrayElements(env, ss, ss_ptr, 0);
+    (*env)->ReleaseByteArrayElements(env, pk, pk_ptr, JNI_ABORT);
+    return ret;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_bmc_libcrypt_NativeLib_BmcProtocolKemDec(JNIEnv* env, jclass clazz, jbyteArray ss, jbyteArray ct, jbyteArray sk) {
+    jbyte *ss_ptr = (*env)->GetByteArrayElements(env, ss, NULL);
+    jbyte *ct_ptr = (*env)->GetByteArrayElements(env, ct, NULL);
+    jbyte *sk_ptr = (*env)->GetByteArrayElements(env, sk, NULL);
+    int ret = bmc_protocol_kem_dec((uint8_t *)ss_ptr, (const uint8_t *)ct_ptr, (const uint8_t *)sk_ptr);
+    (*env)->ReleaseByteArrayElements(env, ss, ss_ptr, 0);
+    (*env)->ReleaseByteArrayElements(env, ct, ct_ptr, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, sk, sk_ptr, JNI_ABORT);
     return ret;
 }
 

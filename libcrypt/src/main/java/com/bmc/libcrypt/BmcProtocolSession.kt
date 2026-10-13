@@ -14,6 +14,10 @@ class BmcProtocolSession(
     private val ed25519PublicKey: ByteArray,
     private val x25519PrivateKey: ByteArray,
     val x25519PublicKey: ByteArray,
+    // Long-term ML-KEM key references from the owning context (null when ML-KEM is unsupported)
+    private val mlKemPrivateKey: ByteArray? = null,
+    val mlKemPublicKey: ByteArray? = null,
+    val isMLKemSupported: Boolean = false,
 ) {
     private var _isClosed = false
 
@@ -22,6 +26,7 @@ class BmcProtocolSession(
     // Peer long-term key
     val ed25519PublicKeyPeer = ByteArray(NativeLib.BMC_PROTOCOL_PKLEN)
     val x25519PublicKeyPeer = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
+    val mlKemPublicKeyPeer = ByteArray(NativeLib.BMC_PROTOCOL_MLKEM768_PUBLIC_KEY_LEN)
 
     // Ephemeral key
     val x25519PrivateKeyEphemeral = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
@@ -29,6 +34,10 @@ class BmcProtocolSession(
 
     // Secret shared
     val secretShared = ByteArray(NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
+
+    // Secret shared ML-KEM (random seed for encapsulation; overwritten on decapsulation)
+    val secretSharedMlKem = ByteArray(NativeLib.BMC_PROTOCOL_MLKEM768_SHARED_SECRET_LEN)
+        .also { NativeLib.BmcProtocolRand(it) }
 
     // Session / message context
     val messageCtx = BmcProtocolMessageCtx()
@@ -42,9 +51,11 @@ class BmcProtocolSession(
 
         clearBytes(ed25519PublicKeyPeer)
         clearBytes(x25519PublicKeyPeer)
+        clearBytes(mlKemPublicKeyPeer)
         clearBytes(x25519PrivateKeyEphemeral)
         clearBytes(x25519PublicKeyEphemeral)
         clearBytes(secretShared)
+        clearBytes(secretSharedMlKem)
 
         clearBytes(messageCtx.chainKey)
         clearBytes(messageCtx.messageKey)
@@ -59,14 +70,61 @@ class BmcProtocolSession(
     }
 
     // Set peer key
-    fun setPeerKey(edKeyPeer: ByteArray, xKeyPeer: ByteArray): Int {
+    fun setPeerKey(edKeyPeer: ByteArray, xKeyPeer: ByteArray, mlKemPublicKeyPeer: ByteArray? = null): Int {
         checkNotClosed()
         require(edKeyPeer.size == NativeLib.BMC_PROTOCOL_PKLEN)
         require(xKeyPeer.size == NativeLib.BMC_PROTOCOL_CURVE25519_KEYLEN)
 
         edKeyPeer.copyInto(ed25519PublicKeyPeer)
         xKeyPeer.copyInto(x25519PublicKeyPeer)
+
+        if (mlKemPublicKeyPeer != null) {
+            check(isMLKemSupported) { "ML-KEM is not supported for this session" }
+            require(mlKemPublicKeyPeer.size == NativeLib.BMC_PROTOCOL_MLKEM768_PUBLIC_KEY_LEN)
+            mlKemPublicKeyPeer.copyInto(this.mlKemPublicKeyPeer)
+        }
         return 0
+    }
+
+    /**
+     * Decapsulate an ML-KEM ciphertext received from the peer, storing the
+     * resulting shared secret in [secretSharedMlKem].
+     */
+    fun decKemCiphertext(ciphertext: ByteArray): Int {
+        checkNotClosed()
+        check(isMLKemSupported) { "ML-KEM is not supported for this session" }
+        val sk = mlKemPrivateKey
+            ?: throw IllegalStateException("ML-KEM private key is not initialized for this session")
+        require(ciphertext.size == NativeLib.BMC_PROTOCOL_MLKEM768_CIPHERTEXT_LEN)
+
+        val ret = NativeLib.BmcProtocolKemDec(secretSharedMlKem, ciphertext, sk)
+        return if (ret != 0) -1 else 0
+    }
+
+    /**
+     * Encapsulate into the peer's ML-KEM public key, returning the ciphertext.
+     * On success the shared secret is stored in [secretSharedMlKem].
+     */
+    fun encKemCiphertext(): ByteArray {
+        checkNotClosed()
+        check(isMLKemSupported) { "ML-KEM is not supported for this session" }
+        check(mlKemPublicKeyPeer.any { it != 0.toByte() }) {
+            "ML-KEM public key of peer is not set for this session"
+        }
+
+        val ciphertext = ByteArray(NativeLib.BMC_PROTOCOL_MLKEM768_CIPHERTEXT_LEN)
+        val ret = NativeLib.BmcProtocolKemEnc(ciphertext, secretSharedMlKem, mlKemPublicKeyPeer)
+        if (ret != 0) throw IllegalStateException("KEM encapsulation failed: error code $ret")
+        return ciphertext
+    }
+
+    /**
+     * Combines the X25519 and ML-KEM shared secrets for session key derivation.
+     * Returns [secretShared] directly when ML-KEM is not supported.
+     */
+    private fun combineSecrets(): ByteArray {
+        if (!isMLKemSupported) return secretShared
+        return secretShared + secretSharedMlKem
     }
 
     // Generate ephemeral key
@@ -114,14 +172,16 @@ class BmcProtocolSession(
         val rootKey = ByteArray(NativeLib.BMC_PROTOCOL_KEY_LEN)
         val sendChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
         val recvChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
+        val secret = combineSecrets()
         try {
-            val ret = NativeLib.BmcProtocolDeriveSessionKeys(
-                secretShared, x25519PublicKeyEphemeral, x25519PublicKey,
+            val ret = NativeLib.BmcProtocolDeriveSessionKeysEx(
+                secret, secret.size, x25519PublicKeyEphemeral, x25519PublicKey,
                 rootKey, sendChainKey, recvChainKey
             )
             if (ret == 0) rootKey.copyInto(messageCtx.chainKey)
             return if (ret != 0) -1 else 0
         } finally {
+            if (secret !== secretShared) clearBytes(secret)
             clearBytes(rootKey)
             clearBytes(sendChainKey)
             clearBytes(recvChainKey)
@@ -135,14 +195,16 @@ class BmcProtocolSession(
         val rootKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
         val sendChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
         val recvChainKey = ByteArray(NativeLib.BMC_PROTOCOL_CHAIN_KEY_LEN)
+        val secret = combineSecrets()
         try {
-            val ret = NativeLib.BmcProtocolDeriveSessionKeys(
-                secretShared, xPubPeer, x25519PublicKeyPeer,
+            val ret = NativeLib.BmcProtocolDeriveSessionKeysEx(
+                secret, secret.size, xPubPeer, x25519PublicKeyPeer,
                 rootKey, sendChainKey, recvChainKey
             )
             if (ret == 0) rootKey.copyInto(messageCtx.chainKey)
             return if (ret != 0) -1 else 0
         } finally {
+            if (secret !== secretShared) clearBytes(secret)
             clearBytes(rootKey)
             clearBytes(sendChainKey)
             clearBytes(recvChainKey)

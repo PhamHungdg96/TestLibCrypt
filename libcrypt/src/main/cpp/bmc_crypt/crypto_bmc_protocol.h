@@ -23,12 +23,36 @@ extern "C" {
 #define GCM_TAG_LEN 16
 #define GCM_NONCE_LEN 12
 
+//ML KEM
+#define MLKEM768_CRYPTO_SECRETKEYBYTES  2400
+#define MLKEM768_CRYPTO_PUBLICKEYBYTES  1184
+#define MLKEM768_CRYPTO_CIPHERTEXTBYTES 1088
+#define MLKEM768_CRYPTO_BYTES           32
+#define MLKEM768_CRYPTO_ALGNAME "ML-KEM-768"
+
+BMC_CRYPT_EXPORT
+int bmc_protocol_kem_keypair(uint8_t *pk, uint8_t *sk);
+
+BMC_CRYPT_EXPORT
+int bmc_protocol_kem_enc(uint8_t *ct, uint8_t *ss, const uint8_t *pk);
+
+BMC_CRYPT_EXPORT
+int bmc_protocol_kem_dec(uint8_t *ss, const uint8_t *ct, const uint8_t *sk);
+
 BMC_CRYPT_EXPORT
 void bmc_protocol_rand(void * const buf, const size_t size);
 
 //common
 BMC_CRYPT_EXPORT
 int bmc_protocol_derive_session_keys(const unsigned char *shared_secret,
+                        const unsigned char *ephemeral_pk,
+                        const unsigned char *x_pk_peer,
+                        unsigned char *root_key,
+                        unsigned char *send_chain_key,
+                        unsigned char *recv_chain_key);
+BMC_CRYPT_EXPORT
+int bmc_protocol_derive_session_keys_ex(const unsigned char *shared_secret,
+                        const int size_shared_secret,
                         const unsigned char *ephemeral_pk,
                         const unsigned char *x_pk_peer,
                         unsigned char *root_key,
